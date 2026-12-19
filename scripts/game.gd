@@ -1,6 +1,7 @@
 extends "res://scripts/opera.gd"
 
-enum { MENU, FILM, OPERA, WON, ENCORE }
+enum { MENU, FILM, OPERA, WON, ENCORE, PALACE }
+var palace=preload("res://scripts/palace.gd").new()
 var state = MENU
 var film = VideoStreamPlayer.new()
 var volume = .75
@@ -16,6 +17,8 @@ var settings_changed=false
 func _ready():
 	setup()
 	setup_drums()
+	add_child(palace)
+	palace.hide()
 	front.z_index=8
 	front.halo=halo
 	front.brush=brush
@@ -37,12 +40,13 @@ func _ready():
 	var args=OS.get_cmdline_user_args()
 	if "--choice" in args:entry_time=chart.choices[0][0]-1.8
 	if "--decision" in args:entry_time=chart.parts[3]-4.0
-	change(OPERA if "--stage" in args or entry_time>0. else MENU)
+	change(PALACE if "--act2" in args else OPERA if "--stage" in args or entry_time>0. else MENU)
 
 func close_game():
 	set_process(false)
 	set_process_input(false)
 	music.stop()
+	palace.music.stop()
 	film.stop()
 	for player in drum_players: player.stop()
 	await get_tree().create_timer(.12).timeout
@@ -67,7 +71,11 @@ func change(next):
 	film.paused=false
 	film.stop()
 	film.hide()
+	palace.music.stop()
+	palace.music.stream_paused=false
+	palace.visible=next==PALACE
 	state=next
+	use_chart(palace.scene if next==PALACE else null)
 	cursor=0
 	t=0
 	latency=AudioServer.get_output_latency()
@@ -82,6 +90,7 @@ func change(next):
 			film.play()
 		OPERA: reset_song()
 		WON: play("menu")
+		PALACE:palace.start_round()
 	queue_redraw()
 
 func toggle():
@@ -99,12 +108,15 @@ func toggle():
 			settings_changed=false
 	music.stream_paused=paused or picking
 	emphasis.stream_paused=paused
+	if state==PALACE:
+		palace.music.stream_paused=paused or palace.choosing
+		palace.dragging=false
 	if state in [FILM,ENCORE]: film.paused=paused
 	queue_redraw()
 
 func _notification(what):
 	if what==NOTIFICATION_WM_CLOSE_REQUEST:close_game()
-	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and is_node_ready() and not paused and state in [FILM,OPERA,ENCORE]:
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and is_node_ready() and not paused and state in [FILM,OPERA,ENCORE,PALACE]:
 		toggle()
 
 func _process(delta):
@@ -118,6 +130,7 @@ func _process(delta):
 	else:
 		t+=delta
 	match state:
+		PALACE:palace.tick(delta)
 		OPERA:
 			update_song()
 			if t>=chart.end:change(WON)
@@ -143,19 +156,19 @@ func skip_act():
 
 func count_options():
 	if paused:return 4 if state==MENU or not can_skip() else 5
-	return 3
+	return 4
 
 func hit_option(p):
 	for i in count_options():
 		var x=640
-		var y=400+64*i
+		var y=365+64*i
 		var w=154
 		if paused:
 			y=ROWS[i]
 			if i<2:w=236
 		elif state==MENU:
 			x=313
-			y=388+66*i
+			y=384+58*i
 		if absf(p.x-x)<w and absf(p.y-y)<27:return i
 	return -1
 
@@ -170,13 +183,15 @@ func activate():
 	elif state==MENU:
 		match cursor:
 			0:change(FILM)
-			1:toggle()
-			2:close_game()
+			1:change(PALACE)
+			2:toggle()
+			3:close_game()
 	elif state==WON:
-		if cursor==2:change(ENCORE)
-		elif cursor==1:
-			change(MENU)
-		else:change(OPERA)
+		match cursor:
+			0:change(PALACE)
+			1:change(OPERA)
+			2:change(MENU)
+			3:change(ENCORE)
 
 func slider(p):
 	settings_changed=true
@@ -190,6 +205,7 @@ func _input(e):
 	queue_redraw()
 	if e is InputEventMouse:
 		mouse=e.position
+		if state==PALACE:palace.queue_redraw()
 		if e is InputEventMouseMotion:
 			if drag>=0:
 				slider(mouse)
@@ -202,6 +218,7 @@ func _input(e):
 		elif e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT:
 			if not e.pressed:
 				drag=-1
+				if state==PALACE and not paused:palace.release(mouse)
 				return
 			if active_menu():
 				var i=hit_option(mouse)
@@ -219,6 +236,7 @@ func _input(e):
 			elif state in [FILM,ENCORE] and mouse.x>1020 and mouse.y>625:
 				drum("down",-8.)
 				finished()
+			elif state==PALACE:palace.click(mouse)
 			elif state==OPERA:
 				if picking:answer_choice(choice_at(mouse))
 				else:beat_input()
@@ -246,6 +264,9 @@ func _input(e):
 			elif cursor==1:offset=clampf(offset+.005*direction,-.2,.2)
 			drum("left" if k==KEY_LEFT else "right")
 		elif k in [KEY_SPACE,KEY_ENTER,KEY_KP_ENTER]:activate()
+		return
+	if state==PALACE:
+		palace.press(k)
 		return
 	if state in [FILM,ENCORE] and k in [KEY_SPACE,KEY_ENTER]:
 		drum("down",-8.)
@@ -283,8 +304,8 @@ func _draw():
 			var d=6+5*sin(t*.32)
 			draw_texture_rect(TITLE,Rect2(-d,-d*.56,1280+d*2,720+d*1.12),false)
 			dust(0,720,90,GOLD)
-			for j in 3:option(["登台演唱","设   置","退出游戏"][j],313,388+66*j,cursor==j)
-			txt("第一幕    赵府内堂     ·     选词版",313,595,18,GOLD,1)
+			for j in 4:option(["第一幕","第二幕","设   置","退出游戏"][j],313,384+58*j,cursor==j)
+			if cursor<2:txt(["赵府内堂","金殿  ·  拼图"][cursor],313,615,18,GOLD,1)
 		FILM,ENCORE:
 			box(1055,643,178,45,Color(BLACK,.67))
 			txt("空格   跳过片头" if state==FILM else "空格   返回",1144,665,17,PAPER,1)
@@ -295,7 +316,5 @@ func _draw():
 			dust(0,720,55,GOLD)
 			txt("第一幕  ·  已跳过" if skipped else "第一幕  ·  落幕",640,225 if skipped else 195,57,PAPER)
 			if not skipped:txt("赵艳荣佯疯拒婚，赵高命她回房。",640,275,23,GOLD)
-			option("重演第一幕",640,400,cursor==0)
-			option("返回主菜单",640,464,cursor==1)
-			option("原戏选段",640,528,cursor==2)
+			for i in 4:option(["进入第二幕","重演第一幕","返回主菜单","原戏选段"][i],640,365+64*i,cursor==i)
 	front.queue_redraw()

@@ -13,7 +13,9 @@ func _draw():
 	if g.state==g.OPERA:
 		if g.picking:draw_picker()
 		else:draw_hud()
-	if g.state in [g.FILM,g.OPERA,g.ENCORE]:settings_icon()
+	if g.state==g.PALACE and g.palace.speaking and not g.palace.ended and not g.palace.choosing:
+		draw_hud()
+	if g.state in [g.FILM,g.OPERA,g.ENCORE,g.PALACE]:settings_icon()
 	if g.paused:draw_settings()
 
 func draw_hud():
@@ -24,6 +26,13 @@ func draw_hud():
 			var u=age/.24
 			glow(g.swing.x,g.swing.y,68.+u*31.,Color(1.,.77,.36,.77*(1.-u)))
 		draw_ribbon(age)
+		if age<.31:
+			var r=age/.31
+			draw_arc(g.swing,9.+r*87.,0,TAU,68,Color(GOLD,.78*(1.-r)),2.,true)
+			for i in 20:
+				var vec=Vector2.from_angle(TAU*i/20.)
+				var pos=g.swing+vec*(12.+(1.-pow(1.-r,2.))*(55.+i%5*16.))
+				draw_line(pos,pos+vec*16.*(1.-r),Color(PAPER,.8*(1.-r)),2.,true)
 	var progress=clampf(t/g.chart.end,0.,1.)
 	for i in 68:box(0,i,1280,1,Color(.05,.012,.012,.8*(1.-i/68.)))
 	box(0,717,1280,3,Color("2b1316"))
@@ -31,7 +40,12 @@ func draw_hud():
 	for mark in g.chart.parts:gem(1280.*mark/g.chart.end,717,3.6,PAPER)
 	if g.close_weight<.08:
 		box(37,19,4,23,RED)
-		txt("第一幕   ·   "+["父女对答","斥父","抗旨拒婚","定计佯疯","装疯试父","唤夫","打鬼","回房"][part],53,30,26,PAPER,0,0)
+		if g.court_mode:
+			var j=0
+			for k in g.chart.parts.size():
+				if t>=g.chart.parts[k]:j=k
+			txt("第二幕   ·   "+["传召","上殿","对笑","架刀","惊变","盼归"][j],53,30,26,PAPER,0,0)
+		else:txt("第一幕   ·   "+["父女对答","斥父","抗旨拒婚","定计佯疯","装疯试父","唤夫","打鬼","回房"][part],53,30,26,PAPER,0,0)
 	if g.current_move()>=0 and g.remaining()<=g.cue_span():
 		draw_cue(g.PAD)
 	if t-g.echo_at<.38 and g.echo_ok:
@@ -43,6 +57,7 @@ func draw_hud():
 			var a=Vector2.from_angle(n*TAU/8.)
 			draw_line(center+a*(33.+26.*f),center+a*(42.+25.*f),Color(PAPER,alpha),1.9,true)
 		if f<.45:drum_face(center,1.-f/.45,.9+f*.28)
+	if g.court_mode:return
 	for j in range(100):
 		box(0,619+j,1280,1,Color(.036,.012,.015,smoothstep(0.,87.,j)*.96))
 	if g.current_text!="":
@@ -99,6 +114,7 @@ func draw_cue(p):
 	var compression=maxf(0.,1.-(t-g.last_tap)/.12)
 	var radius=36.+48.*(1.-ratio)
 	var ready=smoothstep(0.,.38,g.HIT-absf(g.remaining()))
+	if g.pending:ready=1.
 	if ready>0.:glow(p.x,p.y,92,Color(1.,.63,.12,ready*.62))
 	drum_face(p,opacity,1.-compression*.075)
 	draw_arc(p,radius,0,TAU,96,Color(.15,.038,.01,opacity*.67),5.,true)
@@ -181,7 +197,6 @@ func draw_picker():
 		txt(str(i+1),x+28,y,17,Color(tint,.85*alpha),2)
 		txt(item[3][i],x+56,y+1,25,Color(.07,.02,.02,alpha*.7),0,0)
 		txt(item[3][i],x+55,y,25,Color(tint,alpha),0,0)
-	if solved:txt("+500",left+55,486,18,Color(GOLD,alpha),2,0)
 
 func draw_settings():
 	draw_rect(FULL,Color(0,0,0,.68))
@@ -202,4 +217,4 @@ func draw_settings():
 	if g.state!=g.MENU:
 		var i=4 if g.can_skip() else 3
 		option("返回主菜单",640,g.ROWS[i],g.cursor==i)
-	txt("Esc  关闭设置   ·   F11  全屏   ·   PgUp / PgDn  换段重计分",640,575,15,Color(GOLD,.76),1)
+	txt("Esc  关闭设置   ·   F11  全屏" + ("   ·   PgUp / PgDn  换段" if g.state==g.OPERA else ""),640,575,15,Color(GOLD,.76),1)

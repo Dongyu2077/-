@@ -25,6 +25,6 @@ void fragment() {
 	blue*=1.-.48*edge;
 	blue+=vec3(.016,.032,.049)+vec3(.07,.12,.16)*smoothstep(.55,.9,luma);
 	rgb=mix(rgb,blue,strength);
-	rgb+=vec3(.11,.054,.014)*release_wave;
+	rgb+=vec3(.19,.105,.038)*release_wave*(1.-edge*.66);
 	COLOR=vec4(rgb,1.);
 }

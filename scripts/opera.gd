@@ -68,6 +68,8 @@ var drum_index=0
 
 var emphasis=AudioStreamPlayer.new()
 func setup_drums():
+	add_child(strike_player)
+	strike_player.stream=preload("res://assets/strike.wav")
 	add_child(emphasis)
 	emphasis.stream=preload("res://assets/accent.wav")
 	for key in DRUMS:
@@ -84,6 +86,28 @@ func drum(key,db=-12.):
 	player.volume_db=db
 	player.play()
 
+
+var first_chart=chart
+var first_poses=poses
+var court_mode=false
+var pending=false
+var strike_player=AudioStreamPlayer.new()
+func use_chart(other=null):
+	court_mode=other!=null
+	chart=other if court_mode else first_chart
+	poses=other.poses if court_mode else first_poses
+	cue=0
+	pending=false
+	echo_ok=false
+	echo_at=-9.
+	recovery_at=-8.
+	recovered_weight=0.
+	slow_weight=0.
+	close_weight=0.
+	last_tap=-1.
+	perfect=0
+	good=0
+	combo=0
 
 func reset_song():
 	choosing_index=0
@@ -168,6 +192,7 @@ func time_strength():
 	return smoothstep(.0,.42,LEAD-remaining())
 
 func take_time(at):
+	if court_mode:return at
 	var shot=chart.video[0]
 	for track in chart.video:
 		if at>=track[0]:shot=track
@@ -176,11 +201,12 @@ func take_time(at):
 func approach_shift():
 	if remaining()>4.3:return 0.
 	var beat=t+remaining()
-	var rate=take_time(beat)-take_time(beat-1.)
+	var rate=(take_time(beat+.05)-take_time(beat-.05))*10.
 	# Compensate the full ramp integral up front, so contact lands on the
 	# marked performance frame even with user timing calibration enabled.
 	var align=poses[cue][0]/24.-take_time(beat)+rate*.875*(LEAD-RAMP*.5)
-	return align*(1.-smoothstep(LEAD,4.3,remaining()))-rate*slow_lag()
+	var drift=take_time(beat)+(t-beat)*rate-take_time(t)
+	return (align+drift)*(1.-smoothstep(LEAD,4.3,remaining()))-rate*slow_lag()
 
 func video_clock():
 	var age=t-recovery_at
@@ -188,11 +214,14 @@ func video_clock():
 	var shift=approach_shift()
 	if age<4.05:
 		# Release several frames of motion on the strike, then ease back to the wide take.
-		var flick=.12*(1.-pow(1.-clampf(age/.21,0.,1.),2.)) if echo_ok else 0.
-		shift+=(release_shift+flick)*(1.-smoothstep(.21,4.05,age))
+		var flick=.12*smoothstep(.045,.18,age)-(take_time(recovery_at+minf(.042,age))-take_time(recovery_at))*(1.-smoothstep(.045,.15,age)) if echo_ok else 0.
+		var u=clampf((age-.21)/3.84,0.,1.)
+		var ease=.85*u+.15*smoothstep(0.,1.,u)
+		shift+=(release_shift+flick)*(1.-ease)
 	return maxf(0.,take_time(t)+shift)
 
 func advance(hit):
+	pending=false
 	recovered_weight=time_strength()
 	last_focus=cuff(cue)/Vector2(1280.,720.)
 	release_shift=approach_shift()
@@ -208,8 +237,12 @@ func advance(hit):
 		combo+=1
 		best=maxi(best,combo)
 		var exact=absf(last_error)<.16
-		var accent=combo%6==0 or cue in [4,6,7]
-		emphasis.volume_db=-3. if accent else (-6. if exact else -12.)
+		var accent=cue in [0,2,4,6,8,10]
+		strike_player.volume_db=-3. if exact else -5.
+		strike_player.pitch_scale=.92 if accent else 1.07
+		strike_player.play()
+		drum(DRUMS[ARROWS.find(needs())],-7.)
+		emphasis.volume_db=-8. if accent else -12.
 		emphasis.pitch_scale=1. if accent else 1.23
 		emphasis.play()
 		if exact:perfect+=1
@@ -234,20 +267,25 @@ func update_song():
 		solved_at=-1.
 		choice_time=0.
 		music.stream_paused=true
+	sync_drums()
+
+func sync_drums():
+	if pending and remaining()<=.018:advance(true)
 	while remaining() < -HIT:advance(false)
 
 func strike(key):
 	if key!=KEY_SPACE and key not in ARROWS:return
-	var expected=needs() if current_move()>=0 else KEY_DOWN
-	key=expected
+	if pending or t-last_tap<.11:return
 	last_tap=t
-	drum(DRUMS[ARROWS.find(key)],-3.)
-	if current_move()<0:return
+	if current_move()<0 or absf(remaining())>HIT:return
 	last_error=remaining()
-	if absf(last_error)>HIT:return
 	action=current_move()
 	action_at=t
-	advance(true)
+	# Early taps arm the accent. Late taps always sound immediately.
+	if remaining()>.018:
+		pending=true
+		if remaining()>.13:drum("left",-18.)
+	else:advance(true)
 
 func draw_opera():
 	var part=0
@@ -268,7 +306,9 @@ func draw_opera():
 	var impact=sin(PI*clampf((t-recovery_at)/.18,0.,1.)) if echo_ok else 0.
 	var effect=stage.sample(video_time,slow_weight,focus,impact)
 	material=stage.mat if effect else null
-	if stage.texture:draw_texture_rect(stage.texture,FULL,false)
+	if stage.texture:
+		var z=impact*.013
+		draw_texture_rect(stage.texture,Rect2(-focus*FULL.size*z,FULL.size*(1.+z)),false)
 	else:draw_texture_rect(HALL,FULL,false)
 	clip_visible=false
 	if choosing_index<chart.choices.size():

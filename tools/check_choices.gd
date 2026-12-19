@@ -30,6 +30,7 @@ func run():
 	g.offset=0.
 	g.pref=ConfigFile.new()
 	key(KEY_DOWN)
+	key(KEY_DOWN)
 	key(KEY_ENTER)
 	await snap("menu_settings")
 	key(KEY_DOWN)
@@ -59,6 +60,7 @@ func run():
 				assert(absf(g.video_clock()-last)<.001)
 				for step in 245:
 					g.t+=1./60.
+					g.sync_drums()
 					var now=g.video_clock()
 					assert(now>=last-.00001)
 					last=now
@@ -153,6 +155,7 @@ func run():
 	click(640,451)
 	assert(g.state==g.WON and g.points==1234 and g.skipped and not g.picking)
 	await snap("skipped")
+	key(KEY_DOWN)
 	key(KEY_ENTER)
 	assert(g.state==g.OPERA and not g.skipped and g.points==0)
 	g.music.stop()
