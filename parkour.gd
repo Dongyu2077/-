@@ -8,7 +8,7 @@ var stage: Node3D
 var revealing := false
 var load_error := ""
 
-# The WebView loads offscreen during the flight. Only flight_finished can reveal it.
+# Load the city offscreen during the desktop escape, after the player confirms.
 func _ready() -> void:
 	$Status.hide()
 	var folder := ProjectSettings.globalize_path("res://runtime/") if OS.has_feature("editor") else OS.get_executable_path().get_base_dir().path_join("runtime")

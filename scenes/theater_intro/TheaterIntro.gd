@@ -10,6 +10,12 @@ const DESK_SIZE := Vector2(1200, 750)
 const DESK_UNIT := Vector2(1280, 720)
 const SCREEN_SIZE := Vector2(10.24, 5.76)
 
+const ICON_AUDIO := [
+	preload("res://transitions/ride.wav"),
+	preload("res://transitions/dash.wav"),
+	preload("res://transitions/liftoff.wav"),
+]
+var action_audio := AudioStreamPlayer.new()
 var theater: Node3D
 var screen: MeshInstance3D
 var desk: Control
@@ -38,6 +44,7 @@ var font := SystemFont.new()
 
 
 func start(scene: Node3D, projection: MeshInstance3D, surface: SubViewport, returning_from_chase: bool) -> void:
+	add_child(action_audio)
 	theater = scene
 	screen = projection
 	after_chase = returning_from_chase
@@ -294,6 +301,7 @@ func run_after_chase() -> void:
 		await animate_desktop_bow()
 		return
 	await icon_clip(1, bird_card)
+	play_action(preload("res://transitions/hop.wav"))
 	var transfer := create_tween()
 	transfer.tween_property(pixel_stage, "progress", 1.0, 1.89).from(0.38)
 	await transfer.finished
@@ -303,7 +311,13 @@ func run_after_chase() -> void:
 	await unlock_target()
 
 
+func play_action(clip: AudioStream) -> void:
+	action_audio.stream = clip
+	action_audio.play()
+
+
 func animate_character(duration: float) -> void:
+	play_action(preload("res://transitions/peek.wav"))
 	var crawl := create_tween()
 	crawl.tween_property(pixel_stage, "progress", 0.92, duration).from(0.0)
 	await crawl.finished
@@ -422,6 +436,7 @@ func icon_clip(index: int, card: Button) -> void:
 	projection.set_shader_parameter("icon_frame", 0)
 	art.hide()
 	projection.set_shader_parameter("show_icon", true)
+	play_action(ICON_AUDIO[index])
 	var motion := create_tween()
 	motion.tween_method(func(frame: float):
 		projection.set_shader_parameter("icon_frame", mini(int(frame), 224))

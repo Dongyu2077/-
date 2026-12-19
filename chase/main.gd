@@ -85,7 +85,7 @@ func _ready():
  chime.stream=preload("res://chase/audio/lock.wav")
  chime.volume_db=-11
  finish_button.name="FinishGame"
- finish_button.text="返回空中剧院"
+ finish_button.text="结束游玩"
  finish_button.position=Vector2(721,660)
  finish_button.size=Vector2(230,58)
  finish_button.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
@@ -223,8 +223,9 @@ func _physics_process(dt):
  sound.volume_db=-15+boost*4+exp(-fmod(dist+44,132)*.12)*6
  queue_redraw()
 
-func poly(points,tex,coords):
- draw_polygon(PackedVector2Array(points),PackedColorArray([Color.WHITE]),PackedVector2Array(coords),tex)
+var white_quad = PackedColorArray([Color.WHITE,Color.WHITE,Color.WHITE,Color.WHITE])
+func poly(points: PackedVector2Array,tex: Texture2D,coords: PackedVector2Array):
+ draw_primitive(points,white_quad,coords,tex)
 
 func project(u,v,z):
  return CENTER+Vector2(u-4*x,v+air)*(850+minf(dist,3200)*.089)/maxf(1,z)
@@ -249,9 +250,12 @@ func city():
    var a=[.003,.14,.26,.56,.69,.89,.78,.36][id]
    var h=-23-id*3
    # Fixed world slices keep the wall texture from sliding past the near clip.
-   for j in range(7,-1,-1):
-    var start=z+j*BLOCK/8
-    var stop=start+BLOCK/8
+   # Distant walls occupy only a few pixels horizontally.
+   var slices := 8 if z<66 else (4 if z<132 else 2)
+   var slice_depth := BLOCK/slices
+   for j in range(slices-1,-1,-1):
+    var start=z+j*slice_depth
+    var stop=start+slice_depth
     if stop<=1:continue
     var front=maxf(start,1)
     var ua=a+.095*(front-z)/BLOCK
@@ -268,13 +272,13 @@ func city():
    draw_line(project(-EDGE,-8,z),project(EDGE,-8,z),BLUE,42/z)
  var slope_l=(-EDGE-4*x)/(2+air)
  var slope_r=(EDGE-4*x)/(2+air)
- for i in range(1,640,4):
+ for i in range(1,640,6):
   var r=clampf(i+10*sin(dist*.24+420.0/(i+1)),2,530)
   var l=(824-r*.78)/1672
   var right_u=(824+r*.78)/1672
   var v=(370+r)/941
-  var j=i+4
-  poly([CENTER+Vector2(slope_l*i,i),CENTER+Vector2(slope_r*i,i),CENTER+Vector2(slope_r*j,j),CENTER+Vector2(slope_l*j,j)],CITY,[Vector2(l,v),Vector2(right_u,v),Vector2(right_u,v+.004),Vector2(l,v+.004)])
+  var j=i+6
+  poly([CENTER+Vector2(slope_l*i,i),CENTER+Vector2(slope_r*i,i),CENTER+Vector2(slope_r*j,j),CENTER+Vector2(slope_l*j,j)],CITY,[Vector2(l,v),Vector2(right_u,v),Vector2(right_u,v+.006),Vector2(l,v+.006)])
  for d in [-1,1]:
   for u in [2,EDGE]:
    draw_line(CENTER,project(d*u,2,2.6),BLUE if u==EDGE else Color.WHITE,3,true)
@@ -290,6 +294,7 @@ func city():
  for i in 165:
   var p=15/(1.034-fmod(i*.618034+dist*.0067,1))
   var v=Vector2((1 if i%2 else -1)*(4.8+i%13)-2*x,(i*37%23-15)*.47)*p
+  if absf(v.x)>1120 or absf(v.y)>820:continue
   draw_line(CENTER+v,CENTER+v*(1.06+boost*.12),Color("83ceff52"),p*.018)
 
 func halo(at,size,color):
@@ -338,11 +343,11 @@ func rival():
   var axis=Vector2((y-x)*3/z-drift*.29+d*.22,1).rotated(angle)
   var side=axis.orthogonal().normalized()
   var span=k*thrust*lerpf(1.14,.55,e)
-  for i in range(19,-1,-1):
-   var f=i/20.0
+  for i in range(11,-1,-1):
+   var f=i/12.0
    var ripple=.055*sin(f*9-clock*26+d)+.04*cos(f*17-clock*39)
    var p=origin+axis*span*f+side*k*f*(ripple+.21*d*f)
-   var heat=pow(1-f,1.45)
+   var heat=pow(1-f,1.45)*1.30
    var radius=k*(.85-.48*f+.08*cos(f*18-clock*21))
    halo(p,Vector2.ONE*radius,Color(.04,.43,1,.3*heat))
    halo(p,Vector2.ONE*radius*.55,Color(.12,.9,1,.55*heat))
@@ -373,7 +378,7 @@ func _draw():
  if escape>=0:draw_blockade()
  var cab_offset=Vector2(-16,-18-bounce*.38)+pointer_look*Vector2(7,4)
  draw_set_transform(cab_offset,0,Vector2(1.02,1.025))
- poly(cab,ART,uv)
+ draw_polygon(cab,PackedColorArray([Color.WHITE]),uv,ART)
  draw_set_transform(Vector2.ZERO)
  draw_rect(Rect2(0,0,1672,96),Color("00122185"))
  label("宇 宙 锋   /   追 光",166,62,26,BLUE)
@@ -655,8 +660,7 @@ func escape_step(dt):
   mode=Mode.END
   for player in [sound,music,fx,rush,chime]:player.stop()
   finish_button.show()
-  finish_button.grab_focus()
-  get_tree().create_timer(1.8).timeout.connect(return_to_theater)
+  set_process(false)
  queue_redraw()
 
 func return_to_theater() -> void:

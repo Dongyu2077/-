@@ -22,9 +22,9 @@ func _ready() -> void:
 	if game.has_signal("chase_finished"):
 		game.connect("chase_finished", return_to_story)
 	if game.has_signal("flight_finished"):
-		var city := preload("res://Parkour.tscn").instantiate()
-		add_child(city)
 		var complete := func():
+			var city := preload("res://Parkour.tscn").instantiate()
+			add_child(city)
 			display.queue_free()
 			margin.queue_free()
 			city.play_desktop_escape()
