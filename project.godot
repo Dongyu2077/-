@@ -1,0 +1,18 @@
+config_version=5
+
+[application]
+config/name="水袖灵动主界面"
+run/main_scene="res://scenes/dynamic_menu/DynamicMenu.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+
+[display]
+window/size/viewport_width=1672
+window/size/viewport_height=941
+window/size/window_width_override=1200
+window/size/window_height_override=675
+window/stretch/mode="canvas_items"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.039, 0.071, 0.09, 1)
