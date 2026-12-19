@@ -27,10 +27,8 @@ func setup_performance():
 	music.finished.connect(finish_performance)
 
 func finish_performance():
-	screen.hide()
-	speech=scene.end
-	ended=true
-	over_time=0.
+	ended = true
+	g.enter_workbench()
 
 func reset_performance():
 	prior=-1
@@ -122,7 +120,7 @@ func closeup():
 	if choosing:
 		var v=alpha*smoothstep(0.,.18,age)
 		for j in 140:box(j*4,0,4,720,Color(.11,.026,.006,.47*v*(1.-smoothstep(.25,1.,j/140.))))
-		txt("赵艳荣",90,202,23,Color(GOLD,v),0,0)
+		txt("赵艳容",90,202,23,Color(GOLD,v),0,0)
 		line(90,226,180,226,Color(GOLD,v*.73))
 		txt(row[1],91,266,31,Color(BLACK,v),0,0)
 		txt(row[1],90,264,31,Color(PAPER,v),0,0)
@@ -177,8 +175,7 @@ func draw_performance():
 		for i in 114:box(0,606+i,1280,1,Color(.015,.005,.005,.86*smoothstep(.0,.86,i/114.)))
 		for row in scene.lines:
 			if speech>=row[0] and speech<row[1]:
-				txt(row[2],640,636,19,GOLD)
-				txt(row[3],640,677,32,PAPER)
+				txt(row[2] + "：" + row[3],640,677,32,PAPER)
 				break
-	if speech>scene.end-4.:draw_rect(FULL,Color(.035,.01,.005,smoothstep(scene.end-4.,scene.end,speech)*.91))
+
 

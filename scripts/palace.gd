@@ -92,11 +92,6 @@ func release(pt):
 	if origin.distance_to(pt)>10.:fit(pt)
 
 func click(pt):
-	if ended:
-		if absf(pt.y-515)<35:
-			if absf(pt.x-508)<110:g.change(g.PALACE)
-			elif absf(pt.x-772)<110:g.change(g.MENU)
-		return
 	if speaking:
 		act_click(pt)
 		return
@@ -110,10 +105,6 @@ func click(pt):
 	elif BOARD.has_point(pt):fit(pt)
 
 func press(k):
-	if ended:
-		if k in [KEY_SPACE,KEY_ENTER]:g.change(g.MENU)
-		elif k==KEY_R:g.change(g.PALACE)
-		return
 	if speaking:
 		act_key(k)
 		return
@@ -171,7 +162,7 @@ func _draw():
 		txt("拖动两侧拼块，放到发亮的位置" if selected<0 else "点亮处放入   ·   空格自动归位",640,652,23,PAPER)
 		if t-flash<.35:glow(center(last_piece).x,center(last_piece).y,128,Color(1.,.72,.32,.5*(1.-(t-flash)/.35)))
 		return
-	if speaking and not ended:
+	if speaking:
 		draw_performance()
 		return
 	var z=smoothstep(.4,1.55,reveal)
@@ -182,9 +173,3 @@ func _draw():
 	if reveal<.45:
 		draw_rect(rect,Color(GOLD,1.-reveal/.45),false,3.)
 	dust(80,560,40,GOLD)
-	if ended:
-		draw_rect(FULL,Color(.06,.01,.01,.72))
-		txt("第二幕  ·  落幕",640,292,46,PAPER)
-		option("重演第二幕",508,515,mouse.distance_to(Vector2(508,515))<93)
-		option("返回主菜单",772,515,mouse.distance_to(Vector2(772,515))<93)
-

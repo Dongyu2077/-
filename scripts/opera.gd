@@ -59,6 +59,7 @@ var close_weight=0.
 var line_id=0
 var line_start=0.
 var current_text=""
+var speaker_prefix := ""
 var line_end=0.
 var last_gesture=-9.
 var step_time=-1.
@@ -295,7 +296,8 @@ func draw_opera():
 	line_id=0
 	for line_data in chart.lines:
 		if t>=line_data[0] and t<line_data[1]:
-			current_text=line_data[2]
+			speaker_prefix = line_data[4] + "："
+			current_text = speaker_prefix + line_data[2]
 			line_id=int(line_data[3])
 			line_start=line_data[0]
 			line_end=line_data[1]

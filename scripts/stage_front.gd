@@ -63,11 +63,13 @@ func draw_hud():
 	if g.current_text!="":
 		var line=g.current_text
 		var pct=clampf((t-g.line_start)/(g.line_end-g.line_start),0.,1.)
+		var prefix_length: int = g.speaker_prefix.length()
+		var highlighted: float = prefix_length + pct * (line.length() - prefix_length)
 		for j in line.length():
 			var x=640+(j-(line.length()-1)*.5)*37
 			txt(line[j],x,678,32,BLACK)
 			txt(line[j],x+1,675,32,BLACK)
-			txt(line[j],x,675,32,GOLD if j<=pct*line.length() else PAPER)
+			txt(line[j],x,675,32,GOLD if j <= highlighted else PAPER)
 	
 	if t>g.chart.end-2.:draw_rect(FULL,Color(BLACK,smoothstep(g.chart.end-2.,g.chart.end,t)))
 
@@ -213,7 +215,8 @@ func draw_settings():
 		gem(548+f*240,y,10,col)
 		txt("%d%%"%roundi(g.volume*100) if i==0 else "%+d ms"%roundi(g.offset*1000),846,y,17,col,2)
 	option("返  回" if g.state==g.MENU else "继续游戏",640,g.ROWS[2],g.cursor==2)
-	if g.can_skip():option("跳过第一幕",640,g.ROWS[3],g.cursor==3)
+	if g.can_skip():
+		option("跳过第二幕" if g.state == g.PALACE else "跳过第一幕",640,g.ROWS[3],g.cursor==3)
 	if g.state!=g.MENU:
 		var i=4 if g.can_skip() else 3
 		option("返回主菜单",640,g.ROWS[i],g.cursor==i)

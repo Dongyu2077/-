@@ -4,6 +4,8 @@ enum { MENU, FILM, OPERA, WON, ENCORE, PALACE }
 var palace=preload("res://scripts/palace.gd").new()
 var state = MENU
 var film = VideoStreamPlayer.new()
+const PROLOGUE = preload("res://scenes/dynamic_menu/prologue.ogv")
+const OPENING_FILM = preload("res://assets/film.ogv")
 var volume = .75
 var skipped=false
 var drag = -1
@@ -14,7 +16,22 @@ var pref = ConfigFile.new()
 var settings_changed=false
 
 
+var previous_size: Vector2i
+var previous_aspect: Window.ContentScaleAspect
+var previous_volume: float
+var previous_mute: bool
+var previous_auto_quit: bool
+var leaving_stage := false
+
 func _ready():
+	var window := get_window()
+	previous_size = window.content_scale_size
+	previous_aspect = window.content_scale_aspect
+	previous_auto_quit = get_tree().auto_accept_quit
+	previous_volume = AudioServer.get_bus_volume_db(0)
+	previous_mute = AudioServer.is_bus_mute(0)
+	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+	window.content_scale_size = Vector2i(FULL.size)
 	setup()
 	setup_drums()
 	add_child(palace)
@@ -29,7 +46,6 @@ func _ready():
 	film.z_index = -1
 	film.expand = true
 	film.size = FULL.size
-	film.stream = preload("res://assets/film.ogv")
 	film.finished.connect(finished)
 	add_child(film)
 	pref.load("user://settings.cfg")
@@ -40,7 +56,45 @@ func _ready():
 	var args=OS.get_cmdline_user_args()
 	if "--choice" in args:entry_time=chart.choices[0][0]-1.8
 	if "--decision" in args:entry_time=chart.parts[3]-4.0
-	change(PALACE if "--act2" in args else OPERA if "--stage" in args or entry_time>0. else MENU)
+	change(PALACE if "--act2" in args else OPERA if "--stage" in args or entry_time>0. else FILM)
+
+func _exit_tree():
+	get_window().content_scale_size = previous_size
+	get_window().content_scale_aspect = previous_aspect
+	get_tree().auto_accept_quit = previous_auto_quit
+	AudioServer.set_bus_volume_db(0, previous_volume)
+	AudioServer.set_bus_mute(0, previous_mute)
+
+func enter_workbench():
+	if leaving_stage:
+		return
+	leaving_stage = true
+	set_process_input(false)
+	set_process(false)
+	palace.music.stop()
+	emphasis.stop()
+	front.hide()
+	palace.ended = true
+	palace.choosing = false
+	palace.prior = -1
+	palace.which = palace.scene.questions.size()
+	palace.speaking = true
+	palace.reveal = 2.0
+	palace.speech = palace.scene.end
+	t = palace.speech
+	palace.queue_redraw()
+	var fade := ColorRect.new()
+	fade.size = FULL.size
+	fade.z_index = 100
+	fade.material = ShaderMaterial.new()
+	fade.material.shader = preload("res://scripts/curtain.gdshader")
+	add_child(fade)
+	var exit := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	exit.tween_method(func(v: float): fade.material.set_shader_parameter("mono", v), 0.0, 1.0, 1.15)
+	exit.tween_interval(0.32)
+	exit.tween_method(func(v: float): fade.material.set_shader_parameter("dark", v), 0.0, 1.0, 0.95)
+	await exit.finished
+	get_tree().change_scene_to_file("res://scenes/theater_intro/AerialTheaterStory.tscn")
 
 func close_game():
 	set_process(false)
@@ -53,7 +107,12 @@ func close_game():
 	get_tree().quit()
 
 func finished():
-	if state==FILM: change(OPERA)
+	if state==FILM and film.stream == PROLOGUE:
+		film.stop()
+		film.stream = OPENING_FILM
+		film.play()
+		queue_redraw()
+	elif state==FILM: change(OPERA)
 	elif state==ENCORE:change(WON)
 
 func mix_volume():
@@ -61,6 +120,9 @@ func mix_volume():
 	AudioServer.set_bus_mute(0,volume<=0)
 
 func change(next):
+	if next == MENU:
+		get_tree().call_deferred("change_scene_to_file", "res://scenes/dynamic_menu/DynamicMenu.tscn")
+		return
 	material=null
 	picking=false
 	if next in [OPERA,FILM,MENU]:skipped=false
@@ -83,7 +145,7 @@ func change(next):
 	match next:
 		MENU: play("menu")
 		FILM,ENCORE:
-			film.stream=preload("res://assets/film.ogv") if next==FILM else preload("res://assets/curtain.ogv")
+			film.stream=PROLOGUE if next==FILM else preload("res://assets/curtain.ogv")
 			film.size=FULL.size if next==FILM else Vector2(960,720)
 			film.position=Vector2.ZERO if next==FILM else Vector2(160,0)
 			film.show()
@@ -116,7 +178,7 @@ func toggle():
 
 func _notification(what):
 	if what==NOTIFICATION_WM_CLOSE_REQUEST:close_game()
-	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and is_node_ready() and not paused and state in [FILM,OPERA,ENCORE,PALACE]:
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and not palace.ended and is_node_ready() and not paused and state in [FILM,OPERA,ENCORE,PALACE]:
 		toggle()
 
 func _process(delta):
@@ -130,7 +192,8 @@ func _process(delta):
 	else:
 		t+=delta
 	match state:
-		PALACE:palace.tick(delta)
+		PALACE:
+			palace.tick(delta)
 		OPERA:
 			update_song()
 			if t>=chart.end:change(WON)
@@ -140,10 +203,15 @@ func active_menu():
 	return paused or state in [MENU,WON]
 
 func can_skip():
-	return state in [MENU,FILM,OPERA]
+	return state in [MENU,FILM,OPERA,PALACE]
 
 func skip_act():
 	if not can_skip():return
+	if state == PALACE:
+		if paused:
+			toggle()
+		enter_workbench()
+		return
 	if state!=OPERA:
 		points=0
 		perfect=0
@@ -308,13 +376,14 @@ func _draw():
 			if cursor<2:txt(["赵府内堂","金殿  ·  拼图"][cursor],313,615,18,GOLD,1)
 		FILM,ENCORE:
 			box(1055,643,178,45,Color(BLACK,.67))
-			txt("空格   跳过片头" if state==FILM else "空格   返回",1144,665,17,PAPER,1)
+			var hint = "空格   跳过介绍" if film.stream == PROLOGUE else "空格   跳过片头"
+			txt(hint if state==FILM else "空格   返回",1144,665,17,PAPER,1)
 		OPERA:draw_opera()
 		WON:
 			draw_texture_rect(HALL,FULL,false)
 			draw_rect(FULL,Color(BLACK,.8))
 			dust(0,720,55,GOLD)
 			txt("第一幕  ·  已跳过" if skipped else "第一幕  ·  落幕",640,225 if skipped else 195,57,PAPER)
-			if not skipped:txt("赵艳荣佯疯拒婚，赵高命她回房。",640,275,23,GOLD)
+			if not skipped:txt("赵艳容佯疯拒婚，赵高命她回房。",640,275,23,GOLD)
 			for i in 4:option(["进入第二幕","重演第一幕","返回主菜单","原戏选段"][i],640,365+64*i,cursor==i)
 	front.queue_redraw()
