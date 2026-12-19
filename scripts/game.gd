@@ -148,7 +148,7 @@ func count_options():
 func hit_option(p):
 	for i in count_options():
 		var x=640
-		var y=450+64*i
+		var y=400+64*i
 		var w=154
 		if paused:
 			y=ROWS[i]
@@ -293,11 +293,9 @@ func _draw():
 			draw_texture_rect(HALL,FULL,false)
 			draw_rect(FULL,Color(BLACK,.8))
 			dust(0,720,55,GOLD)
-			txt("第一幕  ·  已跳过" if skipped else "第一幕  ·  落幕",640,169,57,PAPER)
-			txt("已保留本次演出得分" if skipped else "赵艳荣佯疯拒婚，赵高命她回房。",640,246,23,GOLD)
-			txt("得分  %06d     绝妙  %d     合拍  %d     最高连击  %d"%[points,perfect,good,best],640,329,20,PAPER,1)
-			txt("台词  %d / %d"%[answered,chart.choices.size()],640,375,21,GOLD)
-			option("重演第一幕",640,450,cursor==0)
-			option("返回主菜单",640,514,cursor==1)
-			option("原戏选段",640,578,cursor==2)
+			txt("第一幕  ·  已跳过" if skipped else "第一幕  ·  落幕",640,225 if skipped else 195,57,PAPER)
+			if not skipped:txt("赵艳荣佯疯拒婚，赵高命她回房。",640,275,23,GOLD)
+			option("重演第一幕",640,400,cursor==0)
+			option("返回主菜单",640,464,cursor==1)
+			option("原戏选段",640,528,cursor==2)
 	front.queue_redraw()

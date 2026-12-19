@@ -10,7 +10,6 @@ func _init():
 func _draw():
 	t=g.t
 	mouse=g.mouse
-	points=g.points
 	if g.state==g.OPERA:
 		if g.picking:draw_picker()
 		else:draw_hud()
@@ -33,7 +32,6 @@ func draw_hud():
 	if g.close_weight<.08:
 		box(37,19,4,23,RED)
 		txt("第一幕   ·   "+["父女对答","斥父","抗旨拒婚","定计佯疯","装疯试父","唤夫","打鬼","回房"][part],53,30,26,PAPER,0,0)
-		txt("%02d 连韵    %06d"%[g.combo,g.points],1178,31,20,PAPER,1,1)
 	if g.current_move()>=0 and g.remaining()<=g.cue_span():
 		draw_cue(g.PAD)
 	if t-g.echo_at<.38 and g.echo_ok:
