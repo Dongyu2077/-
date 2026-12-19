@@ -1,13 +1,44 @@
-extends "res://scripts/cast.gd"
+extends "res://scripts/ink.gd"
 
 const MOVE=["扬袖","低首","","","指引","拂袖"]
 const ARROWS=[KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT]
 const INPUTS=[KEY_UP,KEY_DOWN,KEY_DOWN,KEY_UP,KEY_RIGHT,KEY_LEFT]
 const MARKS=["↑","↓","←","→"]
-const HIT=.235
-const SHUT=preload("res://assets/cast/shut.png")
-var portrait=preload("res://scripts/portrait.gd").new()
-var chart=JSON.parse_string(FileAccess.get_file_as_string("res://assets/act_one.json"))
+const HIT=.37
+var cut_file=FileAccess.open("res://assets/performers/looks.dat",FileAccess.READ)
+var cut_table=JSON.parse_string(FileAccess.get_file_as_string("res://assets/performers/looks.json"))
+var cut_texture:ImageTexture
+var cut_index=-1
+# Reactions are scheduled only by pending line choices.
+var clip_frame=-1
+var clip_row=-1
+var clip_visible=false
+var last_tap=-1.
+const PAD=Vector2(1166,480)
+
+var stage=preload("res://scripts/dialogue.gd").new()
+var chart=JSON.parse_string(FileAccess.get_file_as_string("res://assets/dialogue.json"))
+var choosing_index=0
+var picking=false
+var selection=0
+var answered=0
+var choice_time=0.
+var solved_at=-1.
+var wrong_at=-1.
+var wrong_index=-1
+var last_focus=Vector2(.62,.48)
+var recovered_weight=0.
+var recovery_at=-8.
+var release_shift=0.
+var swing=Vector2.ZERO
+var sweep_sign=1.
+var slow_weight=0.
+# Source frame at contact, cuff x/y and outgoing silk direction per beat.
+var poses=JSON.parse_string(FileAccess.get_file_as_string("res://assets/performers/poses.json"))
+var sweep_y=-1.
+func cuff(i):
+	return Vector2(poses[i][1],poses[i][2])
+
 var front=preload("res://scripts/stage_front.gd").new()
 var cue=0
 var combo=0
@@ -23,9 +54,6 @@ var action_at=-9.
 var last_anchor=Vector2.ZERO
 var echo_at=-9.
 var echo_ok=false
-var cue_anchor=Vector2.ZERO
-var displayed_key=-1
-var echo_pos=Vector2.ZERO
 var entry_time=0.
 var close_weight=0.
 var line_id=0
@@ -38,7 +66,10 @@ const DRUMS=["up","down","left","right"]
 var drum_players=[]
 var drum_index=0
 
+var emphasis=AudioStreamPlayer.new()
 func setup_drums():
+	add_child(emphasis)
+	emphasis.stream=preload("res://assets/accent.wav")
 	for key in DRUMS:
 		sounds[key]=load("res://assets/drum_"+key+".wav")
 		var player=AudioStreamPlayer.new()
@@ -55,6 +86,12 @@ func drum(key,db=-12.):
 
 
 func reset_song():
+	choosing_index=0
+	picking=false
+	answered=0
+	recovery_at=-8.
+	release_shift=0.
+	slow_weight=0.
 	cue=0
 	combo=0
 	good=0
@@ -65,14 +102,17 @@ func reset_song():
 	action_at=-9.
 	judged=-9.
 	echo_at=-9.
-	displayed_key=-1
 	step_time=-1.
-	motion_phase=0.
-	reset_cast()
+	clip_visible=false
+	clip_frame=-1
+	recovered_weight=0.
+	last_tap=-1.
+	close_weight=0.
 	t=entry_time
 	entry_time=0.
 	while cue<chart.moves.size() and chart.moves[cue][0]<t:cue+=1
-	play("act_one")
+	while choosing_index<chart.choices.size() and chart.choices[choosing_index][0]<t:choosing_index+=1
+	play("dialogue")
 	if t>0.:music.seek(t)
 
 func remaining():
@@ -81,19 +121,97 @@ func current_move():
 	return int(chart.moves[cue][1]) if cue<chart.moves.size() else -1
 func needs():
 	return INPUTS[current_move()]
-func cue_span():return 1.5
+func cue_span():return 2.25
 func cue_progress():return clampf(1.-remaining()/cue_span(),0.,1.)
-func view_origin(_foot,quadrant,_fight):
-	return Vector2(130 if quadrant in [0,2] else 1150,380)
+func options():
+	return chart.choices[choosing_index][3]
+
+const PICK_X=94.
+const PICK_Y=320.
+const PICK_STEP=53.
+func choice_at(p):
+	if p.x<PICK_X-14 or p.x>PICK_X+298:return -1
+	for i in options().size():
+		if absf(p.y-(PICK_Y+i*PICK_STEP))<=24:return i
+	return -1
+
+func answer_choice(idx):
+	if not picking or idx<0 or idx>=options().size() or choice_time<.17 or solved_at>=0.:return
+	selection=idx
+	if idx!=int(chart.choices[choosing_index][4]):
+		wrong_at=choice_time
+		wrong_index=idx
+		drum("down",-10.)
+		return
+	solved_at=choice_time
+	answered+=1
+	points+=500
+	drum("up",-7.)
+
+func advance_picker(delta):
+	choice_time+=delta
+	if solved_at>=0. and choice_time-solved_at>=.54:
+		choosing_index+=1
+		picking=false
+		music.stream_paused=false
+		if music.playing:music.seek(t)
+
+# Ramp from normal to 1/8 speed over 0.36s, then sustain until hit/timeout.
+const LEAD=1.28
+const RAMP=.36
+func slow_lag():
+	var x=clampf(LEAD-remaining(),0.,LEAD+HIT)
+	var ramp=minf(RAMP,x)
+	return .875*(ramp*ramp/(2.*RAMP)+maxf(x-RAMP,0.))
+
+func time_strength():
+	return smoothstep(.0,.42,LEAD-remaining())
+
+func take_time(at):
+	var shot=chart.video[0]
+	for track in chart.video:
+		if at>=track[0]:shot=track
+	return shot[2]+(at-shot[0])*(shot[3] if shot.size()>3 else 1.)
+
+func approach_shift():
+	if remaining()>4.3:return 0.
+	var beat=t+remaining()
+	var rate=take_time(beat)-take_time(beat-1.)
+	# Compensate the full ramp integral up front, so contact lands on the
+	# marked performance frame even with user timing calibration enabled.
+	var align=poses[cue][0]/24.-take_time(beat)+rate*.875*(LEAD-RAMP*.5)
+	return align*(1.-smoothstep(LEAD,4.3,remaining()))-rate*slow_lag()
+
+func video_clock():
+	var age=t-recovery_at
+	slow_weight=maxf(time_strength(),recovered_weight*(1.-smoothstep(0.,.135,age)))
+	var shift=approach_shift()
+	if age<4.05:
+		# Release several frames of motion on the strike, then ease back to the wide take.
+		var flick=.12*(1.-pow(1.-clampf(age/.21,0.,1.),2.)) if echo_ok else 0.
+		shift+=(release_shift+flick)*(1.-smoothstep(.21,4.05,age))
+	return maxf(0.,take_time(t)+shift)
+
 func advance(hit):
+	recovered_weight=time_strength()
+	last_focus=cuff(cue)/Vector2(1280.,720.)
+	release_shift=approach_shift()
+	recovery_at=t
+	swing=cuff(cue)
+	sweep_sign=poses[cue][3]
+	sweep_y=poses[cue][4]
 	echo_at=t
 	echo_ok=hit
-	last_anchor=echo_pos
+	last_anchor=PAD
 	judged=t
 	if hit:
 		combo+=1
 		best=maxi(best,combo)
-		var exact=absf(last_error)<.11
+		var exact=absf(last_error)<.16
+		var accent=combo%6==0 or cue in [4,6,7]
+		emphasis.volume_db=-3. if accent else (-6. if exact else -12.)
+		emphasis.pitch_scale=1. if accent else 1.23
+		emphasis.play()
 		if exact:perfect+=1
 		else:good+=1
 		points+=(1000 if exact else 600)+min(12,combo)*35
@@ -102,23 +220,34 @@ func advance(hit):
 	else:
 		combo=0
 		feedback=PAPER
-		judgement="失拍"
+		judgement=""
 	cue+=1
 
 func update_song():
+	if picking:return
+	if choosing_index<chart.choices.size() and t>=chart.choices[choosing_index][0]:
+		t=chart.choices[choosing_index][0]
+		picking=true
+		selection=0
+		wrong_at=-1.
+		wrong_index=-1
+		solved_at=-1.
+		choice_time=0.
+		music.stream_paused=true
 	while remaining() < -HIT:advance(false)
 
 func strike(key):
-	if key not in ARROWS:return
+	if key!=KEY_SPACE and key not in ARROWS:return
+	var expected=needs() if current_move()>=0 else KEY_DOWN
+	key=expected
+	last_tap=t
 	drum(DRUMS[ARROWS.find(key)],-3.)
 	if current_move()<0:return
 	last_error=remaining()
 	if absf(last_error)>HIT:return
-	if key==needs():
-		action=current_move()
-		action_at=t
-		advance(true)
-	else:advance(false)
+	action=current_move()
+	action_at=t
+	advance(true)
 
 func draw_opera():
 	var part=0
@@ -133,58 +262,35 @@ func draw_opera():
 			line_start=line_data[0]
 			line_end=line_data[1]
 			break
-	var dt=clampf(t-step_time,0.,.08)
-	step_time=t
-	var decide=chart.parts[2]
-	var d=t-decide
-	close_weight=accent(d,-3.,1.4,23.4,28.)
-	var grief=accent(d,-5.,2.4,7.5,10.9)
-	var resolve=accent(d,8.8,11.4,21.5,26.)
-	var feign=accent(d,32.,44.,1165.,1190.)
-	var exit=smoothstep(chart.parts[5]+8.,chart.parts[5]+24.,t)
-	var errant=sin(t*.69)*feign
-	var foot=Vector2(553.+65.*sin(t*.098)+errant*87.-exit*880.,606.)
-	foot.x=lerpf(foot.x,640.,close_weight)
-	var father_x=989.+24.*sin(t*.21)-exit*330.
-	var maid_x=275.-exit*490.-110.*accent(d,7.,10.,19.,24.)
-	var zoom=1.+close_weight*.42
-	var age=t-action_at
-	var prepare=1.-smoothstep(.04,.65,remaining())
-	var walk=(.09+.26*absf(errant)+.53*sin(exit*PI))*(1.-close_weight)
-	motion_phase+=dt*(3.4+walk*4.)
-	braking=0.
-	swish=1.
-	flip=1.
-	dodge_side=0.
-	acting_sorrow=grief
-	acting_decision=resolve
-	acting_feint=feign
-	acting_close=close_weight
-	acting_line=line_id
-	acting_phrase=t-line_start
-	view=Transform2D.IDENTITY
-	animate(foot,action,age*.62,walk,prepare,true)
-	var face_point=root_pose*rig.model("Head")*Vector2(0,-55)
-	var aim=Vector2(640.,320.+grief*54.-resolve*18.)
-	var shift_screen=aim*close_weight*.23-face_point*(zoom-1.+close_weight*.23)
-	view=Transform2D(0,shift_screen).scaled_local(Vector2.ONE*zoom)
-	rig.transform=view*root_pose
-	var blink=fposmod(t,5.71)<.12
-	rig.face.texture=SHUT if blink else HEAD
-	var idx=clampi(floori(t*25.),0,chart.level.size()-2)
-	var amplitude=lerpf(chart.level[idx],chart.level[idx+1],fposmod(t*25.,1.))
-	var singing=line_id>0 and line_id not in [895,897,898,899,900,903,915,920,927,944,945,950,951,953,955,956,959,964,982,993] and line_id<1001
-	rig.face.material.set_shader_parameter("vowel",amplitude if singing else 0.)
-	rig.face.material.set_shader_parameter("tear",smoothstep(3.,8.7,d))
-	portrait.pose(d,close_weight,grief,resolve,amplitude if singing else 0.)
-	rig.visible=exit<.995 and close_weight<.999
-	place(Vector2.ZERO)
-	draw_texture_rect(HALL,FULL,false)
-	if close_weight<.96:
-		guest(2,maid_x,592.,345.,.08*sin(t*.91),1.-close_weight)
-		guest(1,father_x,601.,407.,.09*sin(t*.84),1.-close_weight)
-		grounding(foot.x,foot.y,88.,1.-close_weight)
-	place(Vector2.ZERO)
-	if rig.visible:rig.refresh()
-	front.foot=foot
+	close_weight=0.
+	var video_time=video_clock()
+	var focus=last_focus if cue>=poses.size() or t-recovery_at<.3 else cuff(cue)/Vector2(1280.,720.)
+	var impact=sin(PI*clampf((t-recovery_at)/.18,0.,1.)) if echo_ok else 0.
+	var effect=stage.sample(video_time,slow_weight,focus,impact)
+	material=stage.mat if effect else null
+	if stage.texture:draw_texture_rect(stage.texture,FULL,false)
+	else:draw_texture_rect(HALL,FULL,false)
+	clip_visible=false
+	if choosing_index<chart.choices.size():
+		var until=chart.choices[choosing_index][0]-t
+		var offsets=cut_table[choosing_index]
+		var length=(offsets.size()-1)/24.
+		if picking or until<=length:
+			material=null
+			var pos=clampi(floori((length-until)*24.+.00001),0,offsets.size()-2)
+			var a=int(offsets[pos])
+			if a!=cut_index:
+				cut_file.seek(a)
+				var image=Image.new()
+				if image.load_jpg_from_buffer(cut_file.get_buffer(int(offsets[pos+1])-a))==OK:
+					if cut_texture==null:cut_texture=ImageTexture.create_from_image(image)
+					else:cut_texture.update(image)
+					cut_index=a
+			if cut_texture!=null:
+				clip_visible=true
+				clip_frame=pos
+				clip_row=choosing_index
+				close_weight=smoothstep(0.,.14,length-until)
+				if solved_at>=0. and picking:close_weight*=1.-smoothstep(.3,.53,choice_time-solved_at)
+				draw_texture_rect(cut_texture,FULL,false,Color(1.,1.,1.,close_weight))
 	front.part=part

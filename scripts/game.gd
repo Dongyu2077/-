@@ -4,21 +4,18 @@ enum { MENU, FILM, OPERA, WON, ENCORE }
 var state = MENU
 var film = VideoStreamPlayer.new()
 var volume = .75
+var skipped=false
 var drag = -1
+const ROWS=[234,302,389,451,513]
 var saved_cursor = 0
 var latency = 0.
 var pref = ConfigFile.new()
+var settings_changed=false
 
 
 func _ready():
 	setup()
 	setup_drums()
-	add_child(rig)
-	rig.build(self)
-	portrait.hide()
-	portrait.z_index=7
-	add_child(portrait)
-
 	front.z_index=8
 	front.halo=halo
 	front.brush=brush
@@ -38,7 +35,8 @@ func _ready():
 	mix_volume()
 	get_tree().auto_accept_quit=false
 	var args=OS.get_cmdline_user_args()
-	if "--decision" in args:entry_time=chart.parts[2]-5.5
+	if "--choice" in args:entry_time=chart.choices[0][0]-1.8
+	if "--decision" in args:entry_time=chart.parts[3]-4.0
 	change(OPERA if "--stage" in args or entry_time>0. else MENU)
 
 func close_game():
@@ -59,10 +57,13 @@ func mix_volume():
 	AudioServer.set_bus_mute(0,volume<=0)
 
 func change(next):
-	rig.hide()
-	portrait.hide()
+	material=null
+	picking=false
+	if next in [OPERA,FILM,MENU]:skipped=false
 	paused=false
 	music.stream_paused=false
+	emphasis.stop()
+	emphasis.stream_paused=false
 	film.paused=false
 	film.stop()
 	film.hide()
@@ -91,10 +92,13 @@ func toggle():
 	else:
 		drag=-1
 		cursor=saved_cursor
-		pref.set_value("mix","volume",volume)
-		pref.set_value("mix","offset",offset)
-		pref.save("user://settings.cfg")
-	music.stream_paused=paused
+		if settings_changed:
+			pref.set_value("mix","volume",volume)
+			pref.set_value("mix","offset",offset)
+			pref.save("user://settings.cfg")
+			settings_changed=false
+	music.stream_paused=paused or picking
+	emphasis.stream_paused=paused
 	if state in [FILM,ENCORE]: film.paused=paused
 	queue_redraw()
 
@@ -105,6 +109,10 @@ func _notification(what):
 
 func _process(delta):
 	if paused:return
+	if state==OPERA and picking:
+		advance_picker(delta)
+		queue_redraw()
+		return
 	if state==OPERA and music.playing:
 		t=maxf(t,music.get_playback_position()+AudioServer.get_time_since_last_mix()-latency)
 	else:
@@ -118,9 +126,24 @@ func _process(delta):
 func active_menu():
 	return paused or state in [MENU,WON]
 
+func can_skip():
+	return state in [MENU,FILM,OPERA]
+
+func skip_act():
+	if not can_skip():return
+	if state!=OPERA:
+		points=0
+		perfect=0
+		good=0
+		best=0
+		answered=0
+	if paused:toggle()
+	skipped=true
+	change(WON)
+
 func count_options():
-	if paused: return 3 if state==MENU else 4
-	return 3 if state in [MENU,WON] else 2
+	if paused:return 4 if state==MENU or not can_skip() else 5
+	return 3
 
 func hit_option(p):
 	for i in count_options():
@@ -128,21 +151,22 @@ func hit_option(p):
 		var y=450+64*i
 		var w=154
 		if paused:
-			y=[270,343,432,492][i]
+			y=ROWS[i]
 			if i<2:w=236
 		elif state==MENU:
 			x=313
-			y=391+69*i
+			y=388+66*i
 		if absf(p.x-x)<w and absf(p.y-y)<27:return i
 	return -1
 
 func activate():
 	drum("down",-8.)
 	if paused:
-		if cursor==3:
+		if cursor==2:toggle()
+		elif cursor==3 and can_skip():skip_act()
+		else:
 			toggle()
 			change(MENU)
-		elif cursor==2:toggle()
 	elif state==MENU:
 		match cursor:
 			0:change(FILM)
@@ -155,6 +179,7 @@ func activate():
 		else:change(OPERA)
 
 func slider(p):
+	settings_changed=true
 	var f=clampf((p.x-548)/240.,0.,1.)
 	if drag==0:
 		volume=f
@@ -168,6 +193,9 @@ func _input(e):
 		if e is InputEventMouseMotion:
 			if drag>=0:
 				slider(mouse)
+			elif picking and not paused:
+				var hovered=choice_at(mouse)
+				if hovered>=0:selection=hovered
 			elif active_menu():
 				var index=hit_option(mouse)
 				if index>=0:cursor=index
@@ -191,13 +219,13 @@ func _input(e):
 			elif state in [FILM,ENCORE] and mouse.x>1020 and mouse.y>625:
 				drum("down",-8.)
 				finished()
+			elif state==OPERA:
+				if picking:answer_choice(choice_at(mouse))
+				else:beat_input()
 		return
 	if not e is InputEventKey or not e.pressed or e.echo:return
 	var k=e.keycode
-	if k in [KEY_F3,KEY_F11,KEY_ESCAPE]:drum("right")
-	if k==KEY_F3:
-		rig.trace=not rig.trace
-		return
+	if k in [KEY_F11,KEY_ESCAPE]:drum("right")
 	if k==KEY_F11:
 		var w=get_window()
 		w.mode=Window.MODE_WINDOWED if w.mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
@@ -210,6 +238,7 @@ func _input(e):
 			cursor=posmod(cursor+(1 if k in [KEY_DOWN,KEY_S] else -1),count_options())
 			drum("up" if k in [KEY_UP,KEY_W] else "left")
 		elif paused and k in [KEY_LEFT,KEY_RIGHT]:
+			if cursor<2:settings_changed=true
 			var direction=1 if k==KEY_RIGHT else -1
 			if cursor==0:
 				volume=clampf(volume+direction*.05,0.,1.)
@@ -222,11 +251,31 @@ func _input(e):
 		drum("down",-8.)
 		finished()
 		return
-	if state==OPERA and k in ARROWS:
-		if music.playing:
-			t=maxf(t,music.get_playback_position()+AudioServer.get_time_since_last_mix()-latency)
-		update_song()
-		strike(k)
+	if state==OPERA and picking:
+		if k in [KEY_UP,KEY_LEFT,KEY_DOWN,KEY_RIGHT]:
+			selection=posmod(selection+(-1 if k in [KEY_UP,KEY_LEFT] else 1),options().size())
+			drum("left",-18.)
+		elif k in [KEY_SPACE,KEY_ENTER,KEY_KP_ENTER]:answer_choice(selection)
+		elif k in [KEY_1,KEY_2,KEY_3]:answer_choice(k-KEY_1)
+		elif k in [KEY_KP_1,KEY_KP_2,KEY_KP_3]:answer_choice(k-KEY_KP_1)
+		return
+	if state==OPERA and k in [KEY_PAGEUP,KEY_PAGEDOWN]:
+		var part=0
+		for j in chart.parts.size():
+			if t>=chart.parts[j]:part=j
+		part=clampi(part+(1 if k==KEY_PAGEDOWN else -1),0,chart.parts.size()-1)
+		entry_time=chart.parts[part]
+		drum("right")
+		change(OPERA)
+		return
+	if state==OPERA and (k==KEY_SPACE or k in ARROWS):
+		beat_input()
+
+func beat_input():
+	if music.playing:
+		t=maxf(t,music.get_playback_position()+AudioServer.get_time_since_last_mix()-latency)
+	update_song()
+	if not picking:strike(KEY_SPACE)
 
 func _draw():
 	match state:
@@ -234,7 +283,8 @@ func _draw():
 			var d=6+5*sin(t*.32)
 			draw_texture_rect(TITLE,Rect2(-d,-d*.56,1280+d*2,720+d*1.12),false)
 			dust(0,720,90,GOLD)
-			for j in 3:option(["登台演唱","设   置","退出游戏"][j],313,391+69*j,cursor==j)
+			for j in 3:option(["登台演唱","设   置","退出游戏"][j],313,388+66*j,cursor==j)
+			txt("第一幕    赵府内堂     ·     选词版",313,595,18,GOLD,1)
 		FILM,ENCORE:
 			box(1055,643,178,45,Color(BLACK,.67))
 			txt("空格   跳过片头" if state==FILM else "空格   返回",1144,665,17,PAPER,1)
@@ -243,9 +293,10 @@ func _draw():
 			draw_texture_rect(HALL,FULL,false)
 			draw_rect(FULL,Color(BLACK,.8))
 			dust(0,720,55,GOLD)
-			txt("第一幕  ·  落幕",640,169,57,PAPER)
-			txt("赵艳荣佯疯拒婚，赵高只得回奏。",640,246,23,GOLD)
+			txt("第一幕  ·  已跳过" if skipped else "第一幕  ·  落幕",640,169,57,PAPER)
+			txt("已保留本次演出得分" if skipped else "赵艳荣佯疯拒婚，赵高命她回房。",640,246,23,GOLD)
 			txt("得分  %06d     绝妙  %d     合拍  %d     最高连击  %d"%[points,perfect,good,best],640,329,20,PAPER,1)
+			txt("台词  %d / %d"%[answered,chart.choices.size()],640,375,21,GOLD)
 			option("重演第一幕",640,450,cursor==0)
 			option("返回主菜单",640,514,cursor==1)
 			option("原戏选段",640,578,cursor==2)
