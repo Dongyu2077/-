@@ -1,0 +1,2 @@
+*.part -text -diff -merge
+*.cmd text eol=crlf
